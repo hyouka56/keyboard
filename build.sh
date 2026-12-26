@@ -8,6 +8,6 @@ dalvik-exchange --dex --min-sdk-version=26 --output=out/classes.dex out/app.jar 
 aapt package -f -M AndroidManifest.xml -S res -I $SDK -F out/raw.apk
 (cd out && aapt add raw.apk classes.dex >/dev/null)
 zipalign -f 4 out/raw.apk out/aligned.apk
-[ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias d -keyalg RSA -validity 10000 -dname CN=Hyouka
-apksigner sign --ks debug.keystore --ks-pass pass:android --out out/HyoukaKeyboard.apk out/aligned.apk
-apksigner verify -v out/HyoukaKeyboard.apk | head -4
+[ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias d -keyalg RSA -validity 10000 -dname CN=Keyboard
+apksigner sign --ks debug.keystore --ks-pass pass:android --out out/Keyboard.apk out/aligned.apk
+apksigner verify -v out/Keyboard.apk | head -4

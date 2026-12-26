@@ -1,4 +1,4 @@
-package com.hyouka.keyboard
+package com.keyboard
 
 import android.content.Context
 import android.graphics.*

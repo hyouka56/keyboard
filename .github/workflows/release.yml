@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install build tools
         run: |
           sudo apt-get update -qq
@@ -27,4 +27,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=v$(grep -o 'versionName="[^"]*' AndroidManifest.xml | cut -d'"' -f2)
-          gh release view $V >/dev/null 2>&1 && gh release upload $V out/HyoukaKeyboard.apk --clobber || gh release create $V out/HyoukaKeyboard.apk --title "Hyouka Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
+          gh release view $V >/dev/null 2>&1 && gh release upload $V out/Keyboard.apk --clobber || gh release create $V out/Keyboard.apk --title "Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA

@@ -1,6 +1,6 @@
-# Hyouka Keyboard
+# Keyboard
 
-Minimal Arabic/English Android keyboard written in Kotlin (Android 8+). It requests no internet permission.
+Minimal Arabic/English Android keyboard written in Kotlin (Android 8+). Package `com.keyboard`. It requests no permissions and has no launcher icon: enable it in the system keyboard settings.
 
 - Long-press comma: paste
 - Long-press globe: keyboard picker
