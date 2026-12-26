@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.keyboard" android:versionCode="6" android:versionName="1.5">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.keyboard" android:versionCode="7" android:versionName="1.6">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
  <application android:label="Keyboard" android:icon="@mipmap/ic_launcher" android:allowBackup="false">
   <service android:name=".Ime" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
