@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.*
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 
 private const val ROW = 56.67f
 
@@ -30,7 +29,6 @@ class Ime : InputMethodService() {
         else currentInputConnection?.commitText(text.toString(), 1)
     }
     fun delete() = sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-    fun picker() = (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
     fun enter() {
         val o = currentInputEditorInfo?.imeOptions ?: 0
         val action = o and EditorInfo.IME_MASK_ACTION
@@ -196,7 +194,7 @@ class KeysView(private val ime: Ime) : View(ime) {
                     override fun run() {
                         when {
                             k.label == "⌫" -> { ime.delete(); main.postDelayed(this, 50) }
-                            k.label == "🌐" -> { longDone = true; ime.picker() }
+                            k.label == "🌐" -> longDone = true   // long press does nothing
                             k.label == "," || k.label == "،" -> { longDone = true; ime.paste() }
                             k.hint.isNotEmpty() -> { longDone = true; ime.type(k.hint) }
                         }
