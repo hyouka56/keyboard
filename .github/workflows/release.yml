@@ -1,0 +1,30 @@
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+          curl -sSLo /tmp/k.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -qo /tmp/k.zip -d /tmp
+      - name: Restore signing key if provided
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > debug.keystore; fi
+      - name: Build
+        run: KC=/tmp/kotlinc sh build.sh
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=v$(grep -o 'versionName="[^"]*' AndroidManifest.xml | cut -d'"' -f2)
+          gh release view $V >/dev/null 2>&1 && gh release upload $V out/HyoukaKeyboard.apk --clobber || gh release create $V out/HyoukaKeyboard.apk --title "Hyouka Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
