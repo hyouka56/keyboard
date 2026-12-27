@@ -1,6 +1,7 @@
 package com.keyboard
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.*
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
@@ -20,6 +21,17 @@ class Ime : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) { view?.reset(info) }
     override fun onFinishInputView(finishing: Boolean) { view?.cancel(); super.onFinishInputView(finishing) }
     override fun onEvaluateFullscreenMode() = false
+
+    // TV boxes are driven by a remote: detect them by UI mode or a missing touchscreen.
+    val tv by lazy {
+        resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION ||
+            !packageManager.hasSystemFeature("android.hardware.touchscreen")
+    }
+    override fun onEvaluateInputViewShown(): Boolean { val shown = super.onEvaluateInputViewShown(); return tv || shown }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        tv && isInputViewShown && view?.remoteDown(keyCode, event) == true || super.onKeyDown(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        tv && isInputViewShown && view?.remoteUp(keyCode) == true || super.onKeyUp(keyCode, event)
 
     fun type(s: String) { currentInputConnection?.commitText(s, 1) }
     fun paste() {
@@ -50,6 +62,9 @@ class KeysView(private val ime: Ime) : View(ime) {
     private val pressed = HashMap<Int, Key>()
     private var held: Runnable? = null
     private var longDone = false
+    private var focusRow = 0
+    private var focusCol = 0
+    private var okKey: Key? = null
 
     private fun build(): List<List<Key>> {
         val back = Key("⌫", 1.5f)
@@ -75,7 +90,7 @@ class KeysView(private val ime: Ime) : View(ime) {
     }
 
     private fun refresh() { rows = build(); layoutKeys(); invalidate() }
-    fun cancel() { held?.let { main.removeCallbacks(it) }; held = null; pressed.clear(); invalidate() }
+    fun cancel() { held?.let { main.removeCallbacks(it) }; held = null; pressed.clear(); okKey = null; invalidate() }
     fun reset(info: EditorInfo?) {
         cancel()
         val cls = (info?.inputType ?: 0) and android.text.InputType.TYPE_MASK_CLASS
@@ -98,6 +113,10 @@ class KeysView(private val ime: Ime) : View(ime) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(Color.BLACK)
+        if (ime.tv) {
+            paint.color = Color.rgb(30, 90, 200)
+            c.drawRoundRect(focused().box, 6 * dp, 6 * dp, paint)
+        }
         for (k in rows.flatten()) {
             if (drawIcon(c, k)) continue
             val text = when {
@@ -169,6 +188,51 @@ class KeysView(private val ime: Ime) : View(ime) {
                 if (shift == 1) { shift = 0; invalidate() }
             }
         }
+    }
+
+    private fun focused(): Key {
+        focusRow = focusRow.coerceIn(0, rows.size - 1)
+        focusCol = focusCol.coerceIn(0, rows[focusRow].size - 1)
+        return rows[focusRow][focusCol]
+    }
+
+    private fun moveRow(step: Int) {
+        val x = focused().box.centerX()
+        focusRow = (focusRow + step + rows.size) % rows.size
+        focusCol = rows[focusRow].indices.minByOrNull { Math.abs(rows[focusRow][it].box.centerX() - x) } ?: 0
+    }
+
+    private fun isOk(code: Int) = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+        code == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    // Arrows move the highlight, OK types, holding OK does the long-press action.
+    fun remoteDown(code: Int, e: KeyEvent): Boolean {
+        val key = focused()
+        when {
+            code == KeyEvent.KEYCODE_DPAD_LEFT -> focusCol = (focusCol - 1 + rows[focusRow].size) % rows[focusRow].size
+            code == KeyEvent.KEYCODE_DPAD_RIGHT -> focusCol = (focusCol + 1) % rows[focusRow].size
+            code == KeyEvent.KEYCODE_DPAD_UP -> moveRow(-1)
+            code == KeyEvent.KEYCODE_DPAD_DOWN -> moveRow(1)
+            !isOk(code) -> return false
+            e.repeatCount == 0 -> { okKey = key; longDone = false; if (key.label == "⌫") ime.delete() }
+            okKey?.label == "⌫" -> ime.delete()
+            e.repeatCount == 1 -> okKey?.let {
+                if (it.label == "," || it.label == "،") { longDone = true; ime.paste() }
+                else if (it.hint.isNotEmpty()) { longDone = true; ime.type(it.hint) }
+            }
+        }
+        invalidate()
+        return true
+    }
+
+    fun remoteUp(code: Int): Boolean {
+        if (code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) return true
+        if (!isOk(code)) return false
+        val key = okKey ?: return false
+        okKey = null
+        if (!longDone && key.label != "⌫") tap(key)
+        invalidate()
+        return true
     }
 
     private fun release(id: Int) {
