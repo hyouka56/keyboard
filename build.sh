@@ -7,7 +7,17 @@ cp $KC/lib/kotlin-stdlib.jar out/std.jar; zip -qd out/std.jar "META-INF/*"
 dalvik-exchange --dex --min-sdk-version=26 --output=out/classes.dex out/app.jar out/std.jar
 aapt package -f -M AndroidManifest.xml -S res -I $SDK -F out/raw.apk
 (cd out && aapt add raw.apk classes.dex >/dev/null)
-zipalign -f 4 out/raw.apk out/aligned.apk
 [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias d -keyalg RSA -validity 10000 -dname CN=Keyboard
-apksigner sign --ks debug.keystore --ks-pass pass:android --out out/Keyboard.apk out/aligned.apk
-apksigner verify -v out/Keyboard.apk | head -4
+# The app has no native code: an empty library per ABI limits each APK to that ABI.
+echo 'void stub(void){}' > out/stub.c
+for pair in arm64-v8a:aarch64-linux-gnu armeabi-v7a:arm-linux-gnueabihf; do
+  abi=${pair%:*}; cc=${pair#*:}-gcc
+  mkdir -p out/$abi/lib/$abi
+  $cc -shared -nostdlib -fPIC -s -Wl,-z,max-page-size=16384 out/stub.c -o out/$abi/lib/$abi/libstub.so
+  cp out/raw.apk out/$abi/raw.apk
+  (cd out/$abi && zip -qr raw.apk lib)
+  zipalign -f 4 out/$abi/raw.apk out/$abi/aligned.apk
+  apk=out/Keyboard-$abi.apk
+  apksigner sign --ks debug.keystore --ks-pass pass:android --v4-signing-enabled false --out $apk out/$abi/aligned.apk
+  apksigner verify $apk
+done

@@ -15,7 +15,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
+          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23 gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
           curl -sSLo /tmp/k.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
           unzip -qo /tmp/k.zip -d /tmp
       - name: Restore signing key if provided
@@ -29,4 +29,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=v$(grep -o 'versionName="[^"]*' AndroidManifest.xml | cut -d'"' -f2)
-          gh release view $V >/dev/null 2>&1 && gh release upload $V out/Keyboard.apk --clobber || gh release create $V out/Keyboard.apk --title "Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
+          gh release view $V >/dev/null 2>&1 && gh release upload $V out/Keyboard-*.apk --clobber || gh release create $V out/Keyboard-*.apk --title "Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
