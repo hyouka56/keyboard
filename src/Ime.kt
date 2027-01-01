@@ -7,10 +7,6 @@ import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.view.*
-import android.os.Bundle
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.EditorInfo
 
 
@@ -24,10 +20,6 @@ class Ime : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) { view?.reset(info) }
     override fun onFinishInputView(finishing: Boolean) { view?.cancel(); super.onFinishInputView(finishing) }
     override fun onEvaluateFullscreenMode() = false
-    override fun onUpdateSelection(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) {
-        super.onUpdateSelection(a, b, c, d, e, f)
-        view?.autoCaps()
-    }
 
     // TV boxes are driven by a remote: detect them by UI mode or a missing touchscreen.
     val tv by lazy {
@@ -59,7 +51,7 @@ class Ime : InputMethodService() {
 
 class KeysView(private val ime: Ime) : View(ime) {
     private val dp = resources.displayMetrics.density
-    private val rowDp = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 42f else 56.67f
+    private val rowDp = 56.67f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val main = Handler(Looper.getMainLooper())
     private var arabic = false
@@ -107,14 +99,7 @@ class KeysView(private val ime: Ime) : View(ime) {
         cancel()
         val cls = (info?.inputType ?: 0) and android.text.InputType.TYPE_MASK_CLASS
         page = if (cls == android.text.InputType.TYPE_CLASS_NUMBER || cls == android.text.InputType.TYPE_CLASS_PHONE) 1 else 0
-        shift = 0; refresh(); autoCaps()
-    }
-
-    fun autoCaps() {
-        if (arabic || page != 0 || shift == 2) return
-        val type = ime.currentInputEditorInfo?.inputType ?: 0
-        val next = if ((ime.currentInputConnection?.getCursorCapsMode(type) ?: 0) != 0) 1 else 0
-        if (next != shift) { shift = next; invalidate() }
+        shift = 0; refresh()
     }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((rowDp * 4 - 3.68f) * dp).toInt() + inset)
@@ -193,63 +178,6 @@ class KeysView(private val ime: Ime) : View(ime) {
         return true
     }
 
-    private fun name(k: Key) = when (k.label) {
-        "⇧" -> "Shift"; "⌫" -> "Delete"; "⏎" -> "Enter"; "🌐" -> "Change language"; "space" -> "Space"
-        else -> k.label
-    }
-
-    private val nodes = object : AccessibilityNodeProvider() {
-        override fun createAccessibilityNodeInfo(id: Int): AccessibilityNodeInfo? {
-            val v = this@KeysView
-            if (id == HOST_VIEW_ID) return AccessibilityNodeInfo.obtain(v).also {
-                v.onInitializeAccessibilityNodeInfo(it)
-                keys.indices.forEach { i -> it.addChild(v, i) }
-            }
-            val k = keys.getOrNull(id) ?: return null
-            val at = IntArray(2).also { v.getLocationOnScreen(it) }
-            val r = Rect(); k.box.round(r)
-            return AccessibilityNodeInfo.obtain(v, id).apply {
-                packageName = context.packageName
-                className = "android.widget.Button"
-                setParent(v)
-                contentDescription = name(k)
-                setBoundsInParent(r)
-                r.offset(at[0], at[1]); setBoundsInScreen(r)
-                isEnabled = true; isVisibleToUser = true; isClickable = true
-                addAction(AccessibilityNodeInfo.ACTION_CLICK)
-                addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-                addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
-            }
-        }
-        override fun performAction(id: Int, action: Int, args: Bundle?): Boolean {
-            val k = keys.getOrNull(id) ?: return false
-            when (action) {
-                AccessibilityNodeInfo.ACTION_CLICK -> { tap(k); send(id, AccessibilityEvent.TYPE_VIEW_CLICKED) }
-                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
-                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
-                else -> return false
-            }
-            return true
-        }
-    }
-    override fun getAccessibilityNodeProvider() = nodes
-
-    private fun send(id: Int, type: Int) {
-        val k = keys.getOrNull(id) ?: return
-        val e = AccessibilityEvent.obtain(type)
-        e.packageName = context.packageName
-        e.contentDescription = name(k)
-        e.setSource(this, id)
-        parent?.requestSendAccessibilityEvent(this, e)
-    }
-
-    // TalkBack explore-by-touch
-    override fun dispatchHoverEvent(e: MotionEvent): Boolean {
-        val i = keys.indexOfFirst { it.box.contains(e.x, e.y) }
-        if (i >= 0 && e.actionMasked != MotionEvent.ACTION_HOVER_EXIT) send(i, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
-        return true
-    }
-
     private fun tap(k: Key) {
         when (k.label) {
             "⇧" -> {
@@ -259,10 +187,10 @@ class KeysView(private val ime: Ime) : View(ime) {
             }
             "⌫" -> ime.delete()
             "⏎" -> ime.enter()
-            "🌐" -> { arabic = !arabic; shift = 0; refresh(); autoCaps() }
+            "🌐" -> { arabic = !arabic; shift = 0; refresh() }
             "?123", "٣٢١؟" -> { page = 1; refresh() }
             "=\\<" -> { page = 2; refresh() }
-            "ABC", "أبج" -> { page = 0; refresh(); autoCaps() }
+            "ABC", "أبج" -> { page = 0; refresh() }
             "space" -> ime.type(" ")
             else -> {
                 ime.type(if (shift > 0 && page == 0 && !arabic) k.label.uppercase() else k.label)
