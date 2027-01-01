@@ -7,9 +7,12 @@ import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.view.*
+import android.os.Bundle
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.EditorInfo
 
-private const val ROW = 56.67f
 
 class Key(val label: String, val w: Float = 1f, val hint: String = "") { val box = RectF() }
 
@@ -21,6 +24,10 @@ class Ime : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) { view?.reset(info) }
     override fun onFinishInputView(finishing: Boolean) { view?.cancel(); super.onFinishInputView(finishing) }
     override fun onEvaluateFullscreenMode() = false
+    override fun onUpdateSelection(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) {
+        super.onUpdateSelection(a, b, c, d, e, f)
+        view?.autoCaps()
+    }
 
     // TV boxes are driven by a remote: detect them by UI mode or a missing touchscreen.
     val tv by lazy {
@@ -52,13 +59,18 @@ class Ime : InputMethodService() {
 
 class KeysView(private val ime: Ime) : View(ime) {
     private val dp = resources.displayMetrics.density
+    private val rowDp = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 42f else 56.67f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val main = Handler(Looper.getMainLooper())
     private var arabic = false
     private var page = 0            // 0 letters, 1 symbols, 2 more symbols
     private var shift = 0           // 0 off, 1 once, 2 caps
     private var lastShift = 0L
-    private var rows = build()
+    private val cache = HashMap<Int, List<List<Key>>>()
+    private var rows = layout()
+    private var keys = rows.flatten()
+    private var inset = 0
+    private fun layout() = cache.getOrPut(page * 2 + if (arabic) 1 else 0) { build() }
     private val pressed = HashMap<Int, Key>()
     private var held: Runnable? = null
     private var longDone = false
@@ -89,20 +101,31 @@ class KeysView(private val ime: Ime) : View(ime) {
             bottom(abc, "<", ">"))
     }
 
-    private fun refresh() { rows = build(); layoutKeys(); invalidate() }
+    private fun refresh() { rows = layout(); keys = rows.flatten(); layoutKeys(); invalidate() }
     fun cancel() { held?.let { main.removeCallbacks(it) }; held = null; pressed.clear(); okKey = null; invalidate() }
     fun reset(info: EditorInfo?) {
         cancel()
         val cls = (info?.inputType ?: 0) and android.text.InputType.TYPE_MASK_CLASS
         page = if (cls == android.text.InputType.TYPE_CLASS_NUMBER || cls == android.text.InputType.TYPE_CLASS_PHONE) 1 else 0
-        shift = 0; refresh()
+        shift = 0; refresh(); autoCaps()
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (223 * dp).toInt())
+    fun autoCaps() {
+        if (arabic || page != 0 || shift == 2) return
+        val type = ime.currentInputEditorInfo?.inputType ?: 0
+        val next = if ((ime.currentInputConnection?.getCursorCapsMode(type) ?: 0) != 0) 1 else 0
+        if (next != shift) { shift = next; invalidate() }
+    }
+
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((rowDp * 4 - 3.68f) * dp).toInt() + inset)
+    override fun onApplyWindowInsets(i: WindowInsets): WindowInsets {
+        if (inset != i.systemWindowInsetBottom) { inset = i.systemWindowInsetBottom; requestLayout() }
+        return i
+    }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = layoutKeys()
 
     private fun layoutKeys() {
-        val rowH = ROW * dp
+        val rowH = rowDp * dp
         rows.forEachIndexed { r, row ->
             val total = row.sumOf { it.w.toDouble() }.toFloat()
             val unit = width / maxOf(total, 10f)
@@ -117,7 +140,7 @@ class KeysView(private val ime: Ime) : View(ime) {
             paint.color = Color.rgb(30, 90, 200)
             c.drawRoundRect(focused().box, 6 * dp, 6 * dp, paint)
         }
-        for (k in rows.flatten()) {
+        for (k in keys) {
             if (drawIcon(c, k)) continue
             val text = when {
                 k.label == "space" -> if (arabic) "العربية" else "English"
@@ -138,34 +161,92 @@ class KeysView(private val ime: Ime) : View(ime) {
         strokeJoin = Paint.Join.MITER; strokeCap = Paint.Cap.BUTT
     }
 
-    // Icons are described in dp around the key centre
+    // Icons are described in dp around the key centre and built once
+    private fun poly(vararg v: Float) = Path().apply {
+        moveTo(v[0], v[1])
+        for (i in 2 until v.size step 2) lineTo(v[i], v[i + 1])
+    }
+    private val shiftIcon = poly(0f, -10f, 11f, 1f, 5f, 1f, 5f, 9f, -5f, 9f, -5f, 1f, -11f, 1f).apply { close() }
+    private val capsIcon = Path(shiftIcon).apply { addPath(poly(-5f, 12f, 5f, 12f)) }
+    private val deleteIcon = poly(-12f, 0f, -5f, -8f, 11f, -8f, 11f, 8f, -5f, 8f).apply {
+        close(); addPath(poly(-2f, -4f, 6f, 4f)); addPath(poly(6f, -4f, -2f, 4f))
+    }
+    private val enterIcon = poly(9f, -7f, 9f, 2f, -8f, 2f).apply { addPath(poly(-3f, -3f, -8f, 2f, -3f, 7f)) }
+    private val globeIcon = Path().apply {
+        addCircle(0f, 0f, 9f, Path.Direction.CW)
+        addOval(RectF(-4f, -9f, 4f, 9f), Path.Direction.CW)
+        addPath(poly(-9f, 0f, 9f, 0f))
+    }
+
     private fun drawIcon(c: Canvas, k: Key): Boolean {
-        if (k.label !in listOf("⇧", "⌫", "⏎", "🌐")) return false
+        val path = when (k.label) {
+            "⇧" -> if (shift == 2) capsIcon else shiftIcon
+            "⌫" -> deleteIcon
+            "⏎" -> enterIcon
+            "🌐" -> globeIcon
+            else -> return false
+        }
+        line.style = if (k.label == "⇧" && shift > 0) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         c.save(); c.translate(k.box.centerX(), k.box.centerY()); c.scale(dp, dp)
         line.strokeWidth = 2f
-        val path = Path()
-        fun poly(vararg v: Float) {
-            path.moveTo(v[0], v[1])
-            for (i in 2 until v.size step 2) path.lineTo(v[i], v[i + 1])
+        c.drawPath(path, line); c.restore()
+        return true
+    }
+
+    private fun name(k: Key) = when (k.label) {
+        "⇧" -> "Shift"; "⌫" -> "Delete"; "⏎" -> "Enter"; "🌐" -> "Change language"; "space" -> "Space"
+        else -> k.label
+    }
+
+    private val nodes = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(id: Int): AccessibilityNodeInfo? {
+            val v = this@KeysView
+            if (id == HOST_VIEW_ID) return AccessibilityNodeInfo.obtain(v).also {
+                v.onInitializeAccessibilityNodeInfo(it)
+                keys.indices.forEach { i -> it.addChild(v, i) }
+            }
+            val k = keys.getOrNull(id) ?: return null
+            val at = IntArray(2).also { v.getLocationOnScreen(it) }
+            val r = Rect(); k.box.round(r)
+            return AccessibilityNodeInfo.obtain(v, id).apply {
+                packageName = context.packageName
+                className = "android.widget.Button"
+                setParent(v)
+                contentDescription = name(k)
+                setBoundsInParent(r)
+                r.offset(at[0], at[1]); setBoundsInScreen(r)
+                isEnabled = true; isVisibleToUser = true; isClickable = true
+                addAction(AccessibilityNodeInfo.ACTION_CLICK)
+                addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+            }
         }
-        when (k.label) {
-            "⇧" -> {
-                poly(0f, -10f, 11f, 1f, 5f, 1f, 5f, 9f, -5f, 9f, -5f, 1f, -11f, 1f); path.close()
-                line.style = if (shift > 0) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
-                if (shift == 2) poly(-5f, 12f, 5f, 12f)
+        override fun performAction(id: Int, action: Int, args: Bundle?): Boolean {
+            val k = keys.getOrNull(id) ?: return false
+            when (action) {
+                AccessibilityNodeInfo.ACTION_CLICK -> { tap(k); send(id, AccessibilityEvent.TYPE_VIEW_CLICKED) }
+                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> send(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+                else -> return false
             }
-            "⌫" -> {
-                poly(-12f, 0f, -5f, -8f, 11f, -8f, 11f, 8f, -5f, 8f); path.close()
-                poly(-2f, -4f, 6f, 4f); poly(6f, -4f, -2f, 4f)
-            }
-            "⏎" -> { poly(9f, -7f, 9f, 2f, -8f, 2f); poly(-3f, -3f, -8f, 2f, -3f, 7f) }
-            "🌐" -> {
-                path.addCircle(0f, 0f, 9f, Path.Direction.CW)
-                path.addOval(RectF(-4f, -9f, 4f, 9f), Path.Direction.CW)
-                poly(-9f, 0f, 9f, 0f)
-            }
+            return true
         }
-        c.drawPath(path, line); line.style = Paint.Style.STROKE; c.restore()
+    }
+    override fun getAccessibilityNodeProvider() = nodes
+
+    private fun send(id: Int, type: Int) {
+        val k = keys.getOrNull(id) ?: return
+        val e = AccessibilityEvent.obtain(type)
+        e.packageName = context.packageName
+        e.contentDescription = name(k)
+        e.setSource(this, id)
+        parent?.requestSendAccessibilityEvent(this, e)
+    }
+
+    // TalkBack explore-by-touch
+    override fun dispatchHoverEvent(e: MotionEvent): Boolean {
+        val i = keys.indexOfFirst { it.box.contains(e.x, e.y) }
+        if (i >= 0 && e.actionMasked != MotionEvent.ACTION_HOVER_EXIT) send(i, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
         return true
     }
 
@@ -178,10 +259,10 @@ class KeysView(private val ime: Ime) : View(ime) {
             }
             "⌫" -> ime.delete()
             "⏎" -> ime.enter()
-            "🌐" -> { arabic = !arabic; shift = 0; refresh() }
+            "🌐" -> { arabic = !arabic; shift = 0; refresh(); autoCaps() }
             "?123", "٣٢١؟" -> { page = 1; refresh() }
             "=\\<" -> { page = 2; refresh() }
-            "ABC", "أبج" -> { page = 0; refresh() }
+            "ABC", "أبج" -> { page = 0; refresh(); autoCaps() }
             "space" -> ime.type(" ")
             else -> {
                 ime.type(if (shift > 0 && page == 0 && !arabic) k.label.uppercase() else k.label)
@@ -248,7 +329,7 @@ class KeysView(private val ime: Ime) : View(ime) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 pressed.keys.toList().forEach { release(it) }   // fast typing rollover
                 val x = e.getX(i); val y = e.getY(i)
-                val row = rows[((y + 2 * dp) / (ROW * dp)).toInt().coerceIn(0, 3)]
+                val row = rows[((y + 2 * dp) / (rowDp * dp)).toInt().coerceIn(0, 3)]
                 val k = row.minByOrNull { Math.abs(it.box.centerX() - x) - it.box.width() / 2 } ?: return true
                 pressed[e.getPointerId(i)] = k
                 longDone = false

@@ -16,24 +16,35 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq aapt apksigner zipalign android-sdk-platform-23 gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
+          sudo apt-get install -y -qq aapt apksigner zipalign android-sdk-platform-23
           curl -fsSLo /tmp/k.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
-          unzip -qo /tmp/k.zip -d /tmp
           curl -fsSLo /tmp/r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/8.5.35/r8-8.5.35.jar
-      - name: Restore signing key if provided
+          echo "0352c0a45bd22f80f6b26e485cd04da8047baa5de54865281fb9f89a4a7bcf2a  /tmp/k.zip" | sha256sum -c
+          echo "4733945987ee0a840fafc34080b135259e01678412e07212b23f706334290294  /tmp/r8.jar" | sha256sum -c
+          unzip -qo /tmp/k.zip -d /tmp
+      - name: Restore release key
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > debug.keystore; fi
+        run: |
+          [ -n "$KEYSTORE_B64" ] || { echo "::error::KEYSTORE_B64 secret is missing"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
       - name: Build
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: KC=/tmp/kotlinc R8=/tmp/r8.jar sh build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: apks
-          path: out/Keyboard-*.apk
+          name: apk
+          path: out/Keyboard.apk
       - name: Release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=v$(grep -o 'versionName="[^"]*' AndroidManifest.xml | cut -d'"' -f2)
-          gh release view $V >/dev/null 2>&1 && gh release upload $V out/Keyboard-*.apk --clobber || gh release create $V out/Keyboard-*.apk --title "Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
+          if gh release view $V >/dev/null 2>&1; then echo "$V already released, not overwriting"; exit 0; fi
+          gh release create $V out/Keyboard.apk --title "Keyboard $V" --notes "APK built by GitHub Actions." --target $GITHUB_SHA
