@@ -9,7 +9,6 @@ import android.os.Looper
 import android.view.*
 import android.view.inputmethod.EditorInfo
 
-private const val ROW = 56.67f
 
 class Key(val label: String, val w: Float = 1f, val hint: String = "") { val box = RectF() }
 
@@ -52,13 +51,18 @@ class Ime : InputMethodService() {
 
 class KeysView(private val ime: Ime) : View(ime) {
     private val dp = resources.displayMetrics.density
+    private val rowDp = 56.67f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val main = Handler(Looper.getMainLooper())
     private var arabic = false
     private var page = 0            // 0 letters, 1 symbols, 2 more symbols
     private var shift = 0           // 0 off, 1 once, 2 caps
     private var lastShift = 0L
-    private var rows = build()
+    private val cache = HashMap<Int, List<List<Key>>>()
+    private var rows = layout()
+    private var keys = rows.flatten()
+    private var inset = 0
+    private fun layout() = cache.getOrPut(page * 2 + if (arabic) 1 else 0) { build() }
     private val pressed = HashMap<Int, Key>()
     private var held: Runnable? = null
     private var longDone = false
@@ -89,7 +93,7 @@ class KeysView(private val ime: Ime) : View(ime) {
             bottom(abc, "<", ">"))
     }
 
-    private fun refresh() { rows = build(); layoutKeys(); invalidate() }
+    private fun refresh() { rows = layout(); keys = rows.flatten(); layoutKeys(); invalidate() }
     fun cancel() { held?.let { main.removeCallbacks(it) }; held = null; pressed.clear(); okKey = null; invalidate() }
     fun reset(info: EditorInfo?) {
         cancel()
@@ -98,11 +102,15 @@ class KeysView(private val ime: Ime) : View(ime) {
         shift = 0; refresh()
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (223 * dp).toInt())
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((rowDp * 4 - 3.68f) * dp).toInt() + inset)
+    override fun onApplyWindowInsets(i: WindowInsets): WindowInsets {
+        if (inset != i.systemWindowInsetBottom) { inset = i.systemWindowInsetBottom; requestLayout() }
+        return i
+    }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = layoutKeys()
 
     private fun layoutKeys() {
-        val rowH = ROW * dp
+        val rowH = rowDp * dp
         rows.forEachIndexed { r, row ->
             val total = row.sumOf { it.w.toDouble() }.toFloat()
             val unit = width / maxOf(total, 10f)
@@ -117,7 +125,7 @@ class KeysView(private val ime: Ime) : View(ime) {
             paint.color = Color.rgb(30, 90, 200)
             c.drawRoundRect(focused().box, 6 * dp, 6 * dp, paint)
         }
-        for (k in rows.flatten()) {
+        for (k in keys) {
             if (drawIcon(c, k)) continue
             val text = when {
                 k.label == "space" -> if (arabic) "العربية" else "English"
@@ -138,34 +146,35 @@ class KeysView(private val ime: Ime) : View(ime) {
         strokeJoin = Paint.Join.MITER; strokeCap = Paint.Cap.BUTT
     }
 
-    // Icons are described in dp around the key centre
+    // Icons are described in dp around the key centre and built once
+    private fun poly(vararg v: Float) = Path().apply {
+        moveTo(v[0], v[1])
+        for (i in 2 until v.size step 2) lineTo(v[i], v[i + 1])
+    }
+    private val shiftIcon = poly(0f, -10f, 11f, 1f, 5f, 1f, 5f, 9f, -5f, 9f, -5f, 1f, -11f, 1f).apply { close() }
+    private val capsIcon = Path(shiftIcon).apply { addPath(poly(-5f, 12f, 5f, 12f)) }
+    private val deleteIcon = poly(-12f, 0f, -5f, -8f, 11f, -8f, 11f, 8f, -5f, 8f).apply {
+        close(); addPath(poly(-2f, -4f, 6f, 4f)); addPath(poly(6f, -4f, -2f, 4f))
+    }
+    private val enterIcon = poly(9f, -7f, 9f, 2f, -8f, 2f).apply { addPath(poly(-3f, -3f, -8f, 2f, -3f, 7f)) }
+    private val globeIcon = Path().apply {
+        addCircle(0f, 0f, 9f, Path.Direction.CW)
+        addOval(RectF(-4f, -9f, 4f, 9f), Path.Direction.CW)
+        addPath(poly(-9f, 0f, 9f, 0f))
+    }
+
     private fun drawIcon(c: Canvas, k: Key): Boolean {
-        if (k.label !in listOf("⇧", "⌫", "⏎", "🌐")) return false
+        val path = when (k.label) {
+            "⇧" -> if (shift == 2) capsIcon else shiftIcon
+            "⌫" -> deleteIcon
+            "⏎" -> enterIcon
+            "🌐" -> globeIcon
+            else -> return false
+        }
+        line.style = if (k.label == "⇧" && shift > 0) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         c.save(); c.translate(k.box.centerX(), k.box.centerY()); c.scale(dp, dp)
         line.strokeWidth = 2f
-        val path = Path()
-        fun poly(vararg v: Float) {
-            path.moveTo(v[0], v[1])
-            for (i in 2 until v.size step 2) path.lineTo(v[i], v[i + 1])
-        }
-        when (k.label) {
-            "⇧" -> {
-                poly(0f, -10f, 11f, 1f, 5f, 1f, 5f, 9f, -5f, 9f, -5f, 1f, -11f, 1f); path.close()
-                line.style = if (shift > 0) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
-                if (shift == 2) poly(-5f, 12f, 5f, 12f)
-            }
-            "⌫" -> {
-                poly(-12f, 0f, -5f, -8f, 11f, -8f, 11f, 8f, -5f, 8f); path.close()
-                poly(-2f, -4f, 6f, 4f); poly(6f, -4f, -2f, 4f)
-            }
-            "⏎" -> { poly(9f, -7f, 9f, 2f, -8f, 2f); poly(-3f, -3f, -8f, 2f, -3f, 7f) }
-            "🌐" -> {
-                path.addCircle(0f, 0f, 9f, Path.Direction.CW)
-                path.addOval(RectF(-4f, -9f, 4f, 9f), Path.Direction.CW)
-                poly(-9f, 0f, 9f, 0f)
-            }
-        }
-        c.drawPath(path, line); line.style = Paint.Style.STROKE; c.restore()
+        c.drawPath(path, line); c.restore()
         return true
     }
 
@@ -248,7 +257,7 @@ class KeysView(private val ime: Ime) : View(ime) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 pressed.keys.toList().forEach { release(it) }   // fast typing rollover
                 val x = e.getX(i); val y = e.getY(i)
-                val row = rows[((y + 2 * dp) / (ROW * dp)).toInt().coerceIn(0, 3)]
+                val row = rows[((y + 2 * dp) / (rowDp * dp)).toInt().coerceIn(0, 3)]
                 val k = row.minByOrNull { Math.abs(it.box.centerX() - x) - it.box.width() / 2 } ?: return true
                 pressed[e.getPointerId(i)] = k
                 longDone = false

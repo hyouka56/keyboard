@@ -5,4 +5,4 @@ Minimal Arabic/English Android keyboard written in Kotlin (Android 8+). Package 
 - Long-press comma: paste
 - Long-press top row: numbers
 
-Build with `./build.sh` (needs `kotlinc`, `aapt`, `zipalign`, `apksigner`, `dalvik-exchange`).
+Build with `./build.sh` (needs `kotlinc`, `aapt`, `zipalign`, `apksigner`, `r8.jar` (set `R8=path`). Release signing reads `KEYSTORE`, `KS_PASS`, `KEY_ALIAS`, `KEY_PASS`).
